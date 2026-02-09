@@ -82,7 +82,7 @@ mp.freeze_support()
 logging.basicConfig()
 logging.getLogger("faster_whisper").setLevel(logging.DEBUG)
 
-app_version = '0.7'
+app_version = '0.7patched'
 app_year = '2025'
 app_dir = os.path.abspath(os.path.dirname(__file__))
 
@@ -1020,34 +1020,72 @@ class JobEntryFrame(ctk.CTkFrame, CTkScalingBaseClass):
                 font=("", font_size)
             )
 
-class App(ctk.CTk):
+class AppCore:
+    """Core application logic without GUI dependencies"""
     def __init__(self):
-        super().__init__()
-
-        self.protocol("WM_DELETE_WINDOW", self.on_closing)
-        
         self.user_models_dir = os.path.join(config_dir, 'whisper_models')
         os.makedirs(self.user_models_dir, exist_ok=True)
         whisper_models_readme = os.path.join(self.user_models_dir, 'readme.txt')
         if not os.path.exists(whisper_models_readme):
             with open(whisper_models_readme, 'w') as file:
-                file.write('You can download custom Whisper-models for the transcription into this folder. \n' 
-                           'See here for more information: https://github.com/kaixxx/noScribe/wiki/Add-custom-Whisper-models-for-transcription')            
-        
+                file.write('You can download custom Whisper-models for the transcription into this folder. \n'
+                           'See here for more information: https://github.com/kaixxx/noScribe/wiki/Add-custom-Whisper-models-for-transcription')
+
         self.queue = TranscriptionQueue()
         self.audio_files_list = []
         self.transcript_files_list = []
         self.log_file = None
-        self.cancel = False # if set to True, transcription will be canceled
-        # If True, cancel only the currently running job (triggered from queue row "X")
+        self.cancel = False
         self._cancel_job_only = False
         self.current_progress = -1
-        # Track background activity for robust shutdown
         self._worker_threads = []
         self._mp_proc = None
         self._mp_queue = None
         self._ffmpeg_proc = None
         self._shutting_down = False
+        self._headless = True
+
+    def log(self, text='', tag=None, tags=None, where='both', link='', tb=''):
+        """Headless logging - just print to console"""
+        if tags:
+            tag = tags if isinstance(tags, str) else (tags[0] if tags else None)
+
+        if tag == 'error' or tag == ['error']:
+            print(f"ERROR: {text}", file=sys.stderr, end='')
+        elif tag == 'highlight' or tag == ['highlight']:
+            print(f"{text}", end='')
+        else:
+            print(text, end='')
+
+        sys.stdout.flush()
+
+    def logn(self, text='', tag=None, tags=None, where='both', link='', tb=''):
+        """Headless logging with newline"""
+        AppCore.log(self, text + '\n', tag, tags, where, link, tb)
+
+    def update_queue_table(self):
+        """No-op in headless mode"""
+        pass
+
+    def update_progress(self, value):
+        """No-op in headless mode"""
+        pass
+
+class App(AppCore, ctk.CTk):
+    def __init__(self, headless=False):
+        # Initialize core logic first (no GUI dependencies)
+        AppCore.__init__(self)
+
+        self._headless = headless
+
+        # Skip GUI setup entirely in headless mode
+        if headless:
+            return
+
+        # Only initialize CTk for GUI mode
+        ctk.CTk.__init__(self)
+
+        self.protocol("WM_DELETE_WINDOW", self.on_closing)
 
         # configure window
         self.title('noScribe - ' + t('app_header'))
@@ -2033,10 +2071,13 @@ class App(ctk.CTk):
             webbrowser.open(link)
     
     def log(self, txt: str = '', tags: list = [], where: str = 'both', link: str = '', tb: str = '') -> None:
-        """ Log to main window (where can be 'screen', 'file', or 'both') 
+        """ Log to main window (where can be 'screen', 'file', or 'both')
         tb = formatted traceback of the error, only logged to file
         """
-        
+        # In headless mode, use simple console logging
+        if getattr(self, '_headless', False):
+            return AppCore.log(self, text=txt, tag=None, tags=tags, where=where, link=link, tb=tb)
+
         # Handle screen logging if requested and textbox exists
         if where != 'file': 
             if txt[:-1] != t('welcome_instructions'):
@@ -2080,6 +2121,8 @@ class App(ctk.CTk):
 
     def logn(self, txt: str = '', tags: list = [], where: str = 'both', link:str = '', tb: str = '') -> None:
         """ Log with a newline appended """
+        if getattr(self, '_headless', False):
+            return AppCore.logn(self, text=txt, tag=None, tags=tags, where=where, link=link, tb=tb)
         self.log(f'{txt}\n', tags, where, link, tb)
 
     def logr(self, txt: str = '', tags: list = [], where: str = 'both', link:str = '', tb: str = '') -> None:
@@ -2485,7 +2528,7 @@ class App(ctk.CTk):
                     else:
                         raise Exception('Platform not supported yet.')
 
-                    self.logn(ffmpeg_cmd, where='file')
+                    self.logn(' '.join(ffmpeg_cmd), where='file')
 
                     if platform.system() == 'Windows':
                         # (suppresses the terminal, see: https://stackoverflow.com/questions/1813872/running-a-process-in-pythonw-with-popen-without-a-console)
@@ -3368,13 +3411,8 @@ class App(ctk.CTk):
 def run_cli_mode(args):
     """Run noScribe in CLI mode"""
     try:
-        # Create a minimal app instance to access model paths and logging
-        app = App()
-        # Hide GUI window for headless execution
-        try:
-            app.withdraw()
-        except Exception:
-            pass
+        # Create headless app instance (no GUI)
+        app = App(headless=True)
         
         # Validate and set the whisper model
         available_models = app.get_whisper_models()
