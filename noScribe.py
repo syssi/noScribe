@@ -2127,6 +2127,10 @@ class App(AppCore, ctk.CTk):
 
     def logr(self, txt: str = '', tags: list = [], where: str = 'both', link:str = '', tb: str = '') -> None:
         """ Replace the last line of the log """
+        # In headless mode, just log normally (no replacement)
+        if getattr(self, '_headless', False):
+            return self.log(txt, tags, where, link, tb)
+
         if where != 'file':
             self.log_textbox.configure(state=ctk.NORMAL)
             tmp_txt = self.log_textbox.get("end-1c linestart", "end-1c")
